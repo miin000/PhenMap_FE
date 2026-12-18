@@ -14,10 +14,10 @@ type FeatureProperties = Record<string, unknown>;
 type CampusFeature = Feature<Geometry | null, FeatureProperties>;
 type CampusCollection = FeatureCollection<Geometry, FeatureProperties>;
 type FacilityCollection = { type: "FeatureCollection"; features: CampusFeature[]; pagination: { total: number } };
-type LayerId = "buildings" | "floors" | "spaces" | "parking_lots" | "gates" | "reports" | "clipped" | "green_sports";
+type LayerId = "buildings" | "floors" | "spaces" | "rooms" | "parking_lots" | "gates" | "reports" | "clipped" | "green_sports";
 type LayerInfo = { id: LayerId; label: string; geometry_type: string; feature_count: number; is_synthetic: boolean; tile_url?: string | null; min_floor?: number; max_floor?: number };
 type FloorInfo = { id: string; building_id: string; floor_number: number; elevation_m: number; space_count: number; space_types: string[]; spaces_synthetic: boolean; is_synthetic: boolean };
-type SelectedFeature = { id: string; layerId: LayerId; title: string; subtitle: string; coordinates: string; isSynthetic: boolean; details?: Record<string, unknown> };
+type SelectedFeature = { id: string; layerId: LayerId; title: string; subtitle: string; coordinates: string; isSynthetic: boolean; details?: Record<string, unknown>; detailError?: string };
 type MapMeta = { dataset_version: string; campus: { id: string; bounds: [number, number, number, number]; center: [number, number] } };
 type RasterTileSet = { azimuth_deg: number; elevation_deg: number; resolution_m: number; minzoom: number; maxzoom: number; tile_url: string };
 type MapConfig = { dataset_version: string; tiles: Record<string, string | null>; tileset25d: RasterTileSet[] };
@@ -28,7 +28,7 @@ const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001").
 const fallbackCenter: [number, number] = [105.74755, 20.96155];
 const fallbackBounds: [[number, number], [number, number]] = [[105.744499, 20.959005], [105.750611, 20.964064]];
 const labels: Record<LayerId, string> = {
-  buildings: "Tòa nhà", floors: "Tầng", spaces: "Không gian", parking_lots: "Bãi đỗ xe",
+  buildings: "Tòa nhà", floors: "Tầng", spaces: "Không gian", rooms: "Phòng", parking_lots: "Bãi đỗ xe",
   gates: "Cổng", reports: "Báo cáo", clipped: "Đường nội bộ", green_sports: "Cây xanh & sân thể thao",
 };
 const spaceTypeLabels: Record<string, string> = {
@@ -100,6 +100,9 @@ export default function CampusMap() {
   const [buildings, setBuildings] = useState<CampusFeature[]>([]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<SelectedFeature | null>(null);
+  const selectedDetails = selected?.details ?? {};
+  const selectedRoomAttributes = selectedDetails.attributes && typeof selectedDetails.attributes === "object" && !Array.isArray(selectedDetails.attributes)
+    ? selectedDetails.attributes as Record<string, unknown> : {};
   const [floors, setFloors] = useState<FloorInfo[]>([]);
   const [selectedFloor, setSelectedFloor] = useState<number | null>(null);
   const [explode, setExplode] = useState(1.5);
@@ -110,7 +113,7 @@ export default function CampusMap() {
   const [dataStatus, setDataStatus] = useState("Đang tải lớp nền…");
   const [dataError, setDataError] = useState<string | null>(null);
   const [visible, setVisible] = useState<Record<LayerId, boolean>>({
-    buildings: true, floors: false, spaces: false, parking_lots: true, gates: true,
+    buildings: true, floors: false, spaces: false, rooms: true, parking_lots: true, gates: true,
     reports: true, clipped: true, green_sports: true,
   });
   const filteredBuildings = useMemo(() => {
@@ -151,7 +154,16 @@ export default function CampusMap() {
       }
     }
     let details = props;
-    if (layerId !== "green_sports" && layerId !== "reports") {
+    let detailError: string | undefined;
+    if (layerId === "rooms") {
+      try {
+        const room = await requestJson<Record<string, unknown>>(`/api/v1/rooms/${encodeURIComponent(id)}`);
+        details = { ...room, name: room.room_name, type: room.room_type };
+      } catch (cause) {
+        details = props;
+        detailError = errorText(cause);
+      }
+    } else if (layerId !== "green_sports" && layerId !== "reports") {
       try {
         const result = await requestJson<CampusFeature>(`/api/v1/facilities/${encodeURIComponent(id)}`);
         details = result.properties ?? props;
@@ -164,7 +176,7 @@ export default function CampusMap() {
     const floorCount = typeof details.num_floors === "number" ? `${details.num_floors} tầng` : undefined;
     const height = typeof details.height_m === "number" ? `${details.height_m} m` : undefined;
     setSelected({ id, layerId, title, subtitle: [text(details.type)?.replaceAll("_", " "), floorCount, height].filter(Boolean).join(" · ") || labels[layerId],
-      coordinates: center.map((value) => value.toFixed(5)).join(", "), isSynthetic: details.is_synthetic === true, details });
+      coordinates: center.map((value) => value.toFixed(5)).join(", "), isSynthetic: details.is_synthetic === true, details, detailError });
     map.flyTo({ center, zoom: Math.max(map.getZoom(), modeRef.current === "floors" ? 18.3 : 17.7),
       pitch: modeRef.current === "floors" ? view25d.pitch : 0, bearing: modeRef.current === "floors" ? view25d.bearing : 0, duration: 600 });
     if (layerId === "buildings") {
@@ -263,6 +275,7 @@ export default function CampusMap() {
       ["floor-extrusion", mode === "floors" && visible.buildings], ["building-extrusion", mode === "floors" && visible.buildings],
       ["floor-slab", mode === "floors" && visible.buildings], ["building-roof", mode === "floors" && visible.buildings],
       ["space-fill", visible.spaces], ["parking-fill", visible.parking_lots], ["gate-points", visible.gates],
+      ["room-fill", visible.rooms], ["room-outline", visible.rooms], ["room-labels", visible.rooms],
       ["gate-halo", visible.gates], ["internal-roads", visible.clipped], ["internal-roads-casing", visible.clipped],
       ["green-fill", visible.green_sports], ["green-outline", visible.green_sports],
       ["tree-extrusion", visible.green_sports],
@@ -341,8 +354,14 @@ export default function CampusMap() {
           applyLighting(map);
           map.fitBounds(fallbackBounds, { padding: padding(map), maxZoom: 17.2, duration: 0 });
           if (pendingLayers.length) addFacilityLayers(pendingLayers);
+          const exposeRoomTileCount = () => {
+            if (!map?.getLayer("room-fill")) return;
+            const count = map.queryRenderedFeatures({ layers: ["room-fill"] }).length;
+            container.current?.setAttribute("data-room-feature-count", String(count));
+          };
+          map.on("idle", exposeRoomTileCount);
           const selectable = ["building-fill", "building-extrusion", "building-roof", "floor-fill", "floor-extrusion", "floor-slab",
-            "space-fill", "parking-fill", "gate-points", "green-fill", "report-points"];
+            "space-fill", "room-fill", "room-outline", "room-labels", "parking-fill", "gate-points", "green-fill", "report-points"];
           trackHover(map, selectable);
           map.on("click", (event: MapMouseEvent) => {
             if (!map) return;
@@ -456,6 +475,7 @@ export default function CampusMap() {
         <button className={mode === "raster" ? "is-active" : ""} type="button" aria-pressed={mode === "raster"} disabled={!rasterTileSets.length} onClick={() => setMode("raster")}>Ảnh 2.5D</button>
         <button className={mode === "floors" ? "is-active" : ""} type="button" aria-pressed={mode === "floors"} onClick={() => setMode("floors")}>Chọn tầng</button>
       </div>
+      <a className="map-fit-button" href="/import/rooms">Nhập phòng</a>
     </header>
     <section className="campus-map-shell" aria-label="Bản đồ tương tác Đại học Phenikaa">
       <div className="campus-map-canvas" ref={container} />
@@ -508,6 +528,19 @@ export default function CampusMap() {
             </>}
           </div>}
           {Array.isArray(selected.details?.quality_flags) ? <p>{selected.details.quality_flags.join(", ")}</p> : null}
+          {selected.layerId === "rooms" && <div className="map-room-panel">
+            {selected.detailError && <p className="map-room-error" role="alert">Không tải được chi tiết phòng: {selected.detailError}</p>}
+            <p>{text(selectedDetails.room_type_name) ?? text(selectedDetails.room_type)} · {text(selectedDetails.building_code)} · tầng {String(selectedDetails.floor_level ?? "—")}</p>
+            <p>Sức chứa: {selectedDetails.capacity == null ? "—" : String(selectedDetails.capacity)} · Trạng thái: {text(selectedDetails.status) ?? "—"}</p>
+            {text(selectedDetails.position_note) && <p>Ghi chú vị trí: {String(selectedDetails.position_note)}</p>}
+            <p>{String(selectedDetails.asset_count ?? 0)} tài sản · {String(selectedDetails.report_count ?? 0)} tham chiếu báo cáo</p>
+            {Array.isArray(selectedDetails.groups) && selectedDetails.groups.map((group, index) => {
+              const item = group as { id?: string; kind?: string; members?: { code?: string }[] };
+              return <p key={item.id ?? index}>Nhóm {item.kind}: {item.members?.map((member) => member.code).filter(Boolean).join(", ")}</p>;
+            })}
+            {Object.keys(selectedRoomAttributes).length > 0 && <details><summary>Thuộc tính</summary><pre>{JSON.stringify(selectedRoomAttributes, null, 2)}</pre></details>}
+            {text(selectedDetails.floor_id) && <a className="map-room-editor-link" href={`/editor/floors/${encodeURIComponent(String(selectedDetails.floor_id))}?room=${encodeURIComponent(selected.id)}`}>Mở Floor Editor</a>}
+          </div>}
         </div>}
         <div className="map-building-list">
           {filteredBuildings.map((feature) => {

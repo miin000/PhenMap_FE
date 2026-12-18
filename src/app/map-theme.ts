@@ -40,6 +40,7 @@ export const layerColors = {
   buildings: palette.building,
   floors: palette.floor,
   spaces: palette.space,
+  rooms: "#84b89b",
   parking_lots: palette.parking,
   gates: palette.gate,
   reports: "#3b82f6",
@@ -226,6 +227,20 @@ export function addCampusLayers(map: MapLibreMap, has: (id: string) => boolean) 
   }
 
   fill("space-fill", "spaces", palette.space, "#a9d6e4");
+  if (has("rooms") && !map.getLayer("room-fill")) map.addLayer({
+    id: "room-fill", type: "fill", source: "rooms", "source-layer": "rooms",
+    paint: { "fill-color": ["case", selected, palette.accent, ["get", "room_color"]] as never, "fill-opacity": 0.68 },
+  });
+  if (has("rooms") && !map.getLayer("room-outline")) map.addLayer({
+    id: "room-outline", type: "line", source: "rooms", "source-layer": "rooms",
+    paint: { "line-color": ["case", selected, palette.accent, "#52705e"] as never, "line-width": ["interpolate", ["linear"], ["zoom"], 16, 0.5, 20, 1.6] },
+  });
+  if (has("rooms") && !map.getLayer("room-labels")) map.addLayer({
+    id: "room-labels", type: "symbol", source: "rooms", "source-layer": "rooms",
+    minzoom: 18,
+    layout: { "text-field": ["get", "code"], "text-font": ["Arial Unicode MS Regular"], "text-size": 11, "text-allow-overlap": false },
+    paint: { "text-color": "#25362b", "text-halo-color": "#ffffff", "text-halo-width": 1.2 },
+  });
   fill("parking-fill", "parking_lots", palette.parking, "#e2dfd3");
 
   if (has("gates") && !map.getLayer("gate-points")) {

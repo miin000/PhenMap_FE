@@ -252,6 +252,7 @@ export function FacilityEditorPanel({ map, onClose }: { map: MapLibreMap; onClos
                       <button type="button" onClick={() => setFloorEdit(null)}>Hủy</button>
                     </> : <>
                       <strong>{floor.name}</strong><span>Phòng {floor.room_count} · tài sản {floor.asset_count}{floor.is_synthetic ? " · giả" : ""}</span>
+                      <a className="editor-open-floor" href={`/editor/floors/${encodeURIComponent(floor.id)}`}>Mở Floor Editor</a>
                       <button type="button" onClick={() => { setFloorEdit(floor.id); setFloorEditLevel(String(floor.level)); setFloorEditName(floor.name); }}>Sửa</button>
                       <button className="editor-danger" type="button" disabled={busy}
                         onClick={() => void deleteEntity("floor", floor.id, `Lưu trữ ${floor.name} · ${selected.code}`)}>Xóa</button>

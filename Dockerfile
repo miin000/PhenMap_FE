@@ -16,7 +16,7 @@ FROM node:24-alpine AS runtime
 WORKDIR /workspace/phen-map
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build --chown=node:node /workspace/phen-map/public ./public
-COPY --from=build --chown=node:node /workspace/phen-map/.next/standalone ./
+COPY --from=build --chown=node:node /workspace/phen-map/.next/standalone/phen-map/ ./
 COPY --from=build --chown=node:node /workspace/phen-map/.next/static ./.next/static
 USER node
 EXPOSE 3000
